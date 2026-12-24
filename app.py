@@ -12,7 +12,7 @@ from datetime import datetime
 import pytz
 
 # ================= 基本設定與版本號 =================
-APP_VERSION = "multilingual-lite v1.3 (2026-12-24)"
+APP_VERSION = "multilingual-lite v1.5 (2026-12-24)"
 
 st.set_page_config(
     page_title="多語英文聽力填空測驗系統",
@@ -291,7 +291,7 @@ def append_row_with_retry(worksheet_name, row_values, max_retries=5):
             time.sleep((2 ** attempt) + random.uniform(0.5, 1.5))
     return False
 
-# ================= 試卷組裝（100 分自動平均配分 + 克漏字短文） =================
+# ================= 試卷組裝（100 分自動平均配分 + 支援多段克漏字短文） =================
 def get_first_value(row: dict, candidates: list, default=""):
     for c in candidates:
         if c in row and str(row[c]).strip() != "":
@@ -306,17 +306,20 @@ def build_fill_questions(raw_rows):
 
     sorted_rows = sorted(raw_rows, key=sort_key)
     audio_url = ""
-    passage_text = ""
+    passages = []
+    seen_passages = set()
     questions = []
     idx = 0
 
     for row in sorted_rows:
+        q_num = get_first_value(row, ["題號", "編號", "No", "Q"], str(idx + 1))
         shared = get_first_value(row, ["共享內容", "音檔連結", "音檔網址", "音檔"], "")
         if shared:
             if is_audio_link(shared) and not audio_url:
                 audio_url = shared
-            elif not passage_text:
-                passage_text = shared
+            elif shared not in seen_passages:
+                seen_passages.add(shared)
+                passages.append({"q_num": q_num, "text": shared})
 
         prompt_text = get_first_value(row, ["題目內容", "句子", "題目", "題幹", "提示", "問題"], "")
         ans_text = get_first_value(row, ["正解", "答案", "正確答案", "標準答案", "Answer"], "")
@@ -325,7 +328,7 @@ def build_fill_questions(raw_rows):
 
         questions.append({
             "q_idx": idx,
-            "q_num": get_first_value(row, ["題號", "編號", "No", "Q"], str(idx + 1)),
+            "q_num": q_num,
             "prompt": prompt_text,
             "correct_text": ans_text,
             "image_url": get_first_value(row, ["圖片網址", "圖片", "圖片連結"], ""),
@@ -343,7 +346,7 @@ def build_fill_questions(raw_rows):
             else:
                 q["points"] = round(100.0 - allocated, 2)
 
-    return audio_url, passage_text, questions
+    return audio_url, passages, questions
 
 # ================= 批改正規化（單字／片語容錯：大小寫、空白、常見標點） =================
 def normalize_fill_answer(text: str) -> str:
@@ -362,7 +365,7 @@ defaults = {
     "class_name": "",
     "exam_title": "",
     "audio_url": "",
-    "passage_text": "",
+    "passages": [],
     "questions": [],
     "user_answers": {},
     "score": 0,
@@ -534,7 +537,7 @@ if st.session_state.stage == "login":
                 except Exception as e:
                     st.error(f"讀取題庫「{bank_sheet}」失敗：{e}")
                     st.stop()
-                audio_url, passage_text, questions = build_fill_questions(raw_rows)
+                audio_url, passages, questions = build_fill_questions(raw_rows)
                 if not questions:
                     st.error(f"題庫「{bank_sheet}」內沒有題目。")
                 else:
@@ -543,7 +546,7 @@ if st.session_state.stage == "login":
                     st.session_state.class_name = ps["class_name"]
                     st.session_state.exam_title = exam_title
                     st.session_state.audio_url = audio_url
-                    st.session_state.passage_text = passage_text
+                    st.session_state.passages = passages
                     st.session_state.questions = questions
                     st.session_state.user_answers = {}
                     st.session_state.pending_student = None
@@ -563,9 +566,22 @@ elif st.session_state.stage == "quiz":
     if st.session_state.audio_url:
         render_audio_player(st.session_state.audio_url, player_id="lite_main_audio")
 
-    if st.session_state.passage_text:
-        st.markdown("#### 📄 克漏字題目")
-        st.info(st.session_state.passage_text)
+    if st.session_state.passages:
+        for p in st.session_state.passages:
+            st.markdown(f"#### 📄 克漏字題目（第 {p['q_num']} 題起）")
+            safe_text = (
+                str(p["text"])
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\n", "<br>")
+            )
+            st.markdown(
+                f'<div style="background:#eef6ff;border-left:4px solid #0d6efd;'
+                f'border-radius:8px;padding:12px 14px;line-height:1.75;color:#0f172a;">'
+                f'{safe_text}</div>',
+                unsafe_allow_html=True,
+            )
 
     st.divider()
 
