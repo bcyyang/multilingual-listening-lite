@@ -12,7 +12,7 @@ from datetime import datetime
 import pytz
 
 # ================= 基本設定與版本號 =================
-APP_VERSION = "multilingual-lite v1.6 (2026-12-24)"
+APP_VERSION = "multilingual-lite v1.8 (2026-12-25)"
 
 st.set_page_config(
     page_title="多語英文聽力填空測驗系統",
@@ -347,13 +347,54 @@ def build_fill_questions(raw_rows):
 
     return audio_url, questions
 
-# ================= 批改正規化（單字／片語容錯：大小寫、空白、常見標點） =================
+# ================= 批改正規化（單字／片語容錯：大小寫、空白、常見標點、分號多格、豎線同義） =================
 def normalize_fill_answer(text: str) -> str:
     s = str(text or "").strip().lower()
     s = s.replace("’", "'").replace("‘", "'").replace("`", "'")
     s = re.sub(r'[.,!?;:"“”()\[\]{}。，！？；：（）【】…—–]+', " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
+
+def score_fill_answer(u_ans: str, c_ans: str):
+    """回傳 (得分比例 0.0~1.0, 答對格數, 總格數)。
+    支援 `;` / `；` 分隔同一題多格答案，以及 `|` / `/` 分隔同格多組可接受答案。
+    多格題即使只填部分空格，答對的格子仍依比例計分（例如 2 格對 1 格給 0.5）。
+    """
+    c_raw = str(c_ans or "").strip()
+    if not c_raw:
+        return 0.0, 0, 1
+    c_parts = [p.strip() for p in re.split(r"[;；]", c_raw) if p.strip()]
+    # 保留空字串以維持學生輸入的欄位對齊（例如 ` ; tennis` 代表第 1 格留空、第 2 格填 tennis）
+    u_raw = str(u_ans or "")
+    u_parts = [p.strip() for p in re.split(r"[;；]", u_raw)]
+
+    total_blanks = len(c_parts)
+    if total_blanks > 1:
+        matched = 0
+        # 情況 A：學生有使用分號，依欄位順序逐格比對
+        if len(u_parts) > 1:
+            for i, c_p in enumerate(c_parts):
+                u_p = u_parts[i] if i < len(u_parts) else ""
+                nu = normalize_fill_answer(u_p)
+                accepted = [normalize_fill_answer(a) for a in re.split(r"[|｜/]", c_p) if normalize_fill_answer(a)]
+                if nu and nu in accepted:
+                    matched += 1
+        else:
+            # 情況 B：學生只填 1 格（沒打分號），只要符合任一格正解就算對 1 格
+            nu = normalize_fill_answer(u_raw)
+            if nu:
+                for c_p in c_parts:
+                    accepted = [normalize_fill_answer(a) for a in re.split(r"[|｜/]", c_p) if normalize_fill_answer(a)]
+                    if nu in accepted:
+                        matched = 1
+                        break
+        return matched / total_blanks, matched, total_blanks
+
+    # 單格題
+    norm_u = normalize_fill_answer(u_raw)
+    accepted = [normalize_fill_answer(a) for a in re.split(r"[|｜/]", c_raw) if normalize_fill_answer(a)]
+    is_right = (norm_u != "") and (norm_u in accepted)
+    return (1.0 if is_right else 0.0), (1 if is_right else 0), 1
 
 # ================= Session State 初始化 =================
 defaults = {
@@ -390,18 +431,22 @@ def grade_and_submit():
         max_pts += pts
         u_ans = str(st.session_state.user_answers.get(q["q_idx"], "")).strip()
         c_ans = str(q["correct_text"]).strip()
-        norm_u = normalize_fill_answer(u_ans)
-        accepted = [normalize_fill_answer(p) for p in re.split(r"[/|]", c_ans) if normalize_fill_answer(p)]
-        is_right = (norm_u != "") and (norm_u in accepted)
-        if is_right:
+        ratio, matched_blanks, total_blanks = score_fill_answer(u_ans, c_ans)
+        q_earned = round(pts * ratio, 2)
+        earned_pts += q_earned
+        if ratio == 1.0:
             correct_count += 1
-            earned_pts += pts
+            status_icon = "⭕"
+        elif ratio > 0.0:
+            status_icon = f"△ ({matched_blanks}/{total_blanks})"
+        else:
+            status_icon = "❌"
         detail_logs.append({
             "題號": q["q_num"],
             "學生作答": u_ans if u_ans else "(未作答)",
             "正確答案": c_ans,
-            "得分": f"{pts:g}" if is_right else "0",
-            "對錯": "⭕" if is_right else "❌"
+            "得分": f"{q_earned:g}",
+            "對錯": status_icon
         })
 
     final_score = round(earned_pts, 1) if (max_pts > 0 and abs(max_pts - 100) < 0.01) else (round((earned_pts / max_pts) * 100, 1) if max_pts > 0 else 0)
