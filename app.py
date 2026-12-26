@@ -12,7 +12,7 @@ from datetime import datetime
 import pytz
 
 # ================= 基本設定與版本號 =================
-APP_VERSION = "multilingual-lite v1.8 (2026-12-25)"
+APP_VERSION = "multilingual-lite v1.9 (2026-12-26)"
 
 st.set_page_config(
     page_title="多語英文聽力填空測驗系統",
@@ -492,9 +492,20 @@ with st.sidebar:
         cur_roster = cur_set.get("目前名單分頁", roster_list[0])
         cur_bank = cur_set.get("目前題庫分頁", bank_list[0])
 
+        def format_bank_label(sheet_name: str) -> str:
+            s = str(sheet_name).strip()
+            if s.startswith("題庫_"):
+                return s[len("題庫_"):]
+            return s.replace("題庫", "", 1).strip(" _-") or s
+
         with st.form("teacher_ctrl_form"):
             sel_roster = st.selectbox("班級名單分頁", roster_list, index=roster_list.index(cur_roster) if cur_roster in roster_list else 0)
-            sel_bank = st.selectbox("題庫分頁（12 回各自獨立分頁）", bank_list, index=bank_list.index(cur_bank) if cur_bank in bank_list else 0)
+            sel_bank = st.selectbox(
+                "題庫分頁（12 回各自獨立分頁）",
+                bank_list,
+                index=bank_list.index(cur_bank) if cur_bank in bank_list else 0,
+                format_func=format_bank_label,
+            )
             sel_title = st.text_input("測驗名稱", value=cur_set.get("測驗名稱", "多語英文聽力填空"))
             sel_open = st.checkbox("開放學生登入作答", value=cur_set.get("開放測驗", "TRUE").upper() in ("TRUE", "YES", "1", "是"))
             sel_review = st.checkbox("開放交卷後檢討答案", value=cur_set.get("開放檢討答案", "FALSE").upper() in ("TRUE", "YES", "1", "是"))
