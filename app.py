@@ -12,7 +12,7 @@ from datetime import datetime
 import pytz
 
 # ================= 基本設定與版本號 =================
-APP_VERSION = "multilingual-lite v1.9 (2026-12-26)"
+APP_VERSION = "multilingual-lite v1.10 (2026-12-26)"
 
 st.set_page_config(
     page_title="多語英文聽力填空測驗系統",
@@ -669,6 +669,10 @@ elif st.session_state.stage == "done":
     show_ans = load_settings().get("開放檢討答案", "FALSE").upper() in ("TRUE", "YES", "1", "是")
     if show_ans:
         st.subheader("📋 作答結果與正確答案")
-        st.dataframe(pd.DataFrame(st.session_state.submitted_records), use_container_width=True, hide_index=True)
+        df_res = pd.DataFrame(st.session_state.submitted_records)
+        st.markdown(
+            df_res.to_html(index=False, escape=True),
+            unsafe_allow_html=True
+        )
     else:
         st.info("🔒 目前尚未開放檢討答案。")
